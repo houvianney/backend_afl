@@ -1,0 +1,263 @@
+// ============================================================
+// AFAL Gestion - Schema Prisma
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------ ENUMS ------------------
+
+enum Role {
+  ADMIN                     // Administrateur technique - acces total
+  PRESIDENT                 // Acces complet fonctionnel
+  SECRETAIRE_GENERAL        // Comptes-rendus, documents, membres
+  TRESORIER                 // Finances globales, caisse, bilan
+  RESPONSABLE_ARRONDISSEMENT // Encaisse cotisations, gere ses membres
+  MEMBRE                    // Consultation limitee (+ apprentis)
+}
+
+enum StatutCompte {
+  EN_ATTENTE   // cree, attend validation admin/president
+  ACTIF
+  REJETE
+  SUSPENDU
+}
+
+enum TypeMembre {
+  MEMBRE
+  APPRENTI
+}
+
+enum StatutMembre {
+  ACTIF
+  INACTIF
+  SUSPENDU
+}
+
+enum StatutPaiement {
+  PAYE
+  EN_ATTENTE
+  IMPAYE
+}
+
+enum ModePaiement {
+  ESPECES
+  MOBILE_MONEY
+  VIREMENT
+  CHEQUE
+}
+
+enum TypeTransactionCaisse {
+  RECETTE
+  DEPENSE
+}
+
+enum TypeDocument {
+  STATUT
+  REGLEMENT
+  RAPPORT
+  COMMUNIQUE
+  AUTRE
+}
+
+// ------------------ MODELES ------------------
+
+model User {
+  id            String        @id @default(uuid())
+  email         String        @unique
+  motDePasse    String
+  role          Role
+  statut        StatutCompte  @default(EN_ATTENTE)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  validePar     String?       // id de l'utilisateur qui a valide ce compte
+  dateValidation DateTime?
+
+  membre        Membre?       @relation("UserMembre")
+
+  arrondissementGereId String?
+  arrondissementGere   Arrondissement? @relation("ResponsableArrondissement", fields: [arrondissementGereId], references: [id])
+
+  paiementsEnregistres Paiement[]      @relation("PaiementEnregistrePar")
+  transactionsCaisse   TransactionCaisse[] @relation("TransactionEnregistreePar")
+  reunionsConvoquees   Reunion[]       @relation("ReunionConvoqueePar")
+  comptesRendusRediges CompteRendu[]   @relation("CompteRenduRedigePar")
+  documentsPublies     Document[]      @relation("DocumentPubliePar")
+
+  @@map("users")
+}
+
+model Arrondissement {
+  id        String   @id @default(uuid())
+  nom       String   @unique
+  ville     String?
+  createdAt DateTime @default(now())
+
+  responsables User[]  @relation("ResponsableArrondissement")
+  membres      Membre[]
+
+  @@map("arrondissements")
+}
+
+model Membre {
+  id                  String        @id @default(uuid())
+  nom                 String
+  prenom              String
+  photoUrl            String?
+  telephone           String?
+  email               String?
+  adresse             String?
+  typeMembre          TypeMembre    @default(MEMBRE)
+  statut              StatutMembre  @default(ACTIF)
+  dateAdhesion         DateTime     @default(now())
+
+  // Specifique apprentis
+  maitreApprentissage String?
+  progression          String?      // etape / note libre, evolutif
+
+  arrondissementId String
+  arrondissement   Arrondissement @relation(fields: [arrondissementId], references: [id])
+
+  userId String? @unique
+  user   User?   @relation("UserMembre", fields: [userId], references: [id])
+
+  paiements Paiement[]
+  presences PresenceReunion[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("membres")
+}
+
+model Cotisation {
+  id            String   @id @default(uuid())
+  libelle       String   // ex: "Cotisation annuelle 2026"
+  montant       Float
+  periode       String?  // ex: "2026" ou "Janvier 2026"
+  dateEcheance  DateTime?
+  createdAt     DateTime @default(now())
+
+  paiements Paiement[]
+
+  @@map("cotisations")
+}
+
+model Paiement {
+  id             String         @id @default(uuid())
+  cotisationId   String
+  cotisation     Cotisation     @relation(fields: [cotisationId], references: [id])
+
+  membreId       String
+  membre         Membre         @relation(fields: [membreId], references: [id])
+
+  montant        Float
+  modePaiement   ModePaiement   @default(ESPECES)
+  statut         StatutPaiement @default(PAYE)
+  datePaiement   DateTime       @default(now())
+  numeroRecu     String         @unique
+
+  enregistreParId String
+  enregistrePar   User          @relation("PaiementEnregistrePar", fields: [enregistreParId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@map("paiements")
+}
+
+model TransactionCaisse {
+  id          String                 @id @default(uuid())
+  type        TypeTransactionCaisse
+  montant     Float
+  categorie   String
+  description String?
+  date        DateTime               @default(now())
+
+  enregistreParId String
+  enregistrePar   User @relation("TransactionEnregistreePar", fields: [enregistreParId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@map("transactions_caisse")
+}
+
+model Reunion {
+  id          String   @id @default(uuid())
+  titre       String
+  description String?
+  lieu        String?
+  dateReunion DateTime
+
+  convoqueeParId String
+  convoqueePar   User   @relation("ReunionConvoqueePar", fields: [convoqueeParId], references: [id])
+
+  presences    PresenceReunion[]
+  compteRendu  CompteRendu?
+
+  createdAt DateTime @default(now())
+
+  @@map("reunions")
+}
+
+model PresenceReunion {
+  id        String  @id @default(uuid())
+  reunionId String
+  reunion   Reunion @relation(fields: [reunionId], references: [id])
+  membreId  String
+  membre    Membre  @relation(fields: [membreId], references: [id])
+  present   Boolean @default(false)
+
+  @@unique([reunionId, membreId])
+  @@map("presences_reunion")
+}
+
+model CompteRendu {
+  id         String   @id @default(uuid())
+  reunionId  String   @unique
+  reunion    Reunion  @relation(fields: [reunionId], references: [id])
+  contenu    String
+  publie     Boolean  @default(false)
+  datePublication DateTime?
+
+  redigeParId String
+  redigePar   User   @relation("CompteRenduRedigePar", fields: [redigeParId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("comptes_rendus")
+}
+
+model Document {
+  id         String        @id @default(uuid())
+  titre      String
+  type       TypeDocument
+  fichierUrl String
+  description String?
+  visiblePourTous Boolean  @default(true) // false = reserve au bureau
+
+  publieParId String
+  publiePar   User @relation("DocumentPubliePar", fields: [publieParId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@map("documents")
+}
+
+model MessageContact {
+  id        String   @id @default(uuid())
+  nom       String
+  email     String
+  sujet     String?
+  message   String
+  traite    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("messages_contact")
+}
